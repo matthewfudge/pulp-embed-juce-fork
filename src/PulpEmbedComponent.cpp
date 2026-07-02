@@ -547,6 +547,27 @@ double PulpEmbedComponent::controlValue(int index) const {
     return pulp_embed_param_value(view_, index);
 }
 
+int PulpEmbedComponent::paramElementCount() const {
+    return view_ != nullptr ? (int) pulp_embed_param_count(view_) : 0;
+}
+
+int PulpEmbedComponent::paramElementIndexForKey(const juce::String& key) const {
+    if (view_ == nullptr) return -1;
+    const int n = (int) pulp_embed_param_count(view_);
+    for (int i = 0; i < n; ++i) {
+        char buf[256] = {0};
+        pulp_embed_param_key(view_, i, buf, sizeof buf);
+        if (key == juce::String(buf)) return i;
+    }
+    return -1;
+}
+
+bool PulpEmbedComponent::simulateParamDragToValue(int index, double targetNormalized) {
+    if (view_ == nullptr || index < 0 || index >= pulp_embed_param_count(view_))
+        return false;
+    return pulp_embed_simulate_param_drag(view_, index, targetNormalized) == PULP_EMBED_OK;
+}
+
 std::vector<PulpEmbedComponent::DesignParamDesc>
 PulpEmbedComponent::readDesignParams(const juce::File& source, int logicalWidth,
                                      int logicalHeight) {

@@ -91,6 +91,15 @@ public:
     // never per frame).
     juce::String hostParamDisplayText(const juce::String& key, double normalized) const;
 
+    // ── Headless verification (self-check / --pulp-qa harnesses) ───────────────
+    // For automated tests: total param_key'd elements, find one's index by key, and
+    // drive a drag on one to a target value (pulp_embed_param_count / _key /
+    // simulate_param_drag). Read a value with the existing controlValue(index).
+    // Return -1 / false when no view is mounted or the key/index is unknown.
+    int  paramElementCount() const;
+    int  paramElementIndexForKey(const juce::String& key) const;
+    bool simulateParamDragToValue(int index, double targetNormalized);
+
     // UI->host write seams (the single source of truth the v8 set_param /
     // begin_gesture / end_gesture callbacks trampoline into). They resolve keys
     // against the SAME live parameter map as hostHasParam, so a paged/dynamic
