@@ -35,6 +35,10 @@ struct PulpEmbedComponent::HostBridge : private juce::AudioProcessorListener {
     std::unordered_map<std::string, juce::AudioProcessorParameter*> byKey;
     std::vector<std::pair<std::string, juce::AudioProcessorParameter*>> bound;
     std::vector<float> lastPushed;  // last value pushed UI<-host, per bound entry
+    // Last value pushed UI<-host keyed by the element's CURRENT param_key, so the
+    // host->UI pump stays correct for elements re-keyed after create (paged/dynamic
+    // controls) — bound[] is only the mount-time snapshot.
+    std::unordered_map<std::string, float> lastPushedByKey;
 
     // Resolve UI->host writes against the LIVE all-parameters map (findAny),
     // NOT the static create-time byKey snapshot. Previously a
@@ -372,15 +376,25 @@ void PulpEmbedComponent::resolveParameterBindings() {
 
 void PulpEmbedComponent::pumpHostToUi() {
     if (bridge_ == nullptr || view_ == nullptr) return;
-    // Poll bound parameters on the UI thread (pulp_embed_param_changed is
-    // UI-thread-only) and push host-side changes — automation, preset recall,
-    // a sibling editor — into the matching control. Cheap float compares; fine
-    // for the hundreds-of-params case at 30 Hz.
-    for (size_t i = 0; i < bridge_->bound.size(); ++i) {
-        const float v = bridge_->bound[i].second->getValue();
-        if (v != bridge_->lastPushed[i]) {
-            pulp_embed_param_changed(view_, bridge_->bound[i].first.c_str(), v);
-            bridge_->lastPushed[i] = v;
+    // Poll on the UI thread (pulp_embed_param_changed is UI-thread-only) and push
+    // host-side changes — automation, preset recall, a sibling editor — into the
+    // matching control. Enumerate the view's elements LIVE and resolve each by its
+    // CURRENT param_key (via the all-params map), so an element re-keyed after
+    // create (paged/dynamic controls, effect racks) is pumped under its new key —
+    // bound[] (the mount-time snapshot) would miss it. Cheap float compares + a
+    // per-key cache; fine for the hundreds-of-params case at 30 Hz.
+    const int32_t n = pulp_embed_param_count(view_);
+    for (int32_t i = 0; i < n; ++i) {
+        char key[256] = {0};
+        pulp_embed_param_key(view_, i, key, sizeof key);
+        if (key[0] == '\0') continue;
+        auto* p = bridge_->find(key);
+        if (p == nullptr) continue;
+        const float v = p->getValue();
+        auto it = bridge_->lastPushedByKey.find(key);
+        if (it == bridge_->lastPushedByKey.end() || it->second != v) {
+            pulp_embed_param_changed(view_, key, v);
+            bridge_->lastPushedByKey[key] = v;
         }
     }
 }
