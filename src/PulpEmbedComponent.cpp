@@ -739,25 +739,50 @@ void PulpEmbedComponent::mouseExit(const juce::MouseEvent&) {
     pulp_embed_dispatch_mouse_exit(view_);
 }
 
+namespace {
+// Pulp Modifier bitfield (pulp::view kMod* — stable ABI values, kept local so the
+// embed boundary doesn't pull in pulp's internal input_events.hpp).
+enum PulpMod : uint16_t {
+    kPulpModShift = 1u << 0,
+    kPulpModCtrl  = 1u << 1,
+    kPulpModAlt   = 1u << 2,
+    kPulpModMeta  = 1u << 3,
+    kPulpModCmd   = 1u << 4,
+};
+
+uint16_t toPulpModifiers(const juce::ModifierKeys& m) {
+    uint16_t r = 0;
+    if (m.isShiftDown())   r |= kPulpModShift;
+    if (m.isCtrlDown())    r |= kPulpModCtrl;
+    if (m.isAltDown())     r |= kPulpModAlt;
+    if (m.isCommandDown()) r |= kPulpModCmd;   // macOS ⌘ → platform-primary modifier
+    return r;
+}
+}  // namespace
+
 void PulpEmbedComponent::mouseDown(const juce::MouseEvent& e) {
     if (view_ == nullptr) return;
-    pulp_embed_dispatch_mouse_down(view_,
-                                   static_cast<double>(e.position.x),
-                                   static_cast<double>(e.position.y));
+    pulp_embed_dispatch_mouse_down_ex(view_,
+                                      static_cast<double>(e.position.x),
+                                      static_cast<double>(e.position.y),
+                                      toPulpModifiers(e.mods),
+                                      e.getNumberOfClicks());
 }
 
 void PulpEmbedComponent::mouseDrag(const juce::MouseEvent& e) {
     if (view_ == nullptr) return;
-    pulp_embed_dispatch_mouse_drag(view_,
-                                   static_cast<double>(e.position.x),
-                                   static_cast<double>(e.position.y));
+    pulp_embed_dispatch_mouse_drag_ex(view_,
+                                      static_cast<double>(e.position.x),
+                                      static_cast<double>(e.position.y),
+                                      toPulpModifiers(e.mods));
 }
 
 void PulpEmbedComponent::mouseUp(const juce::MouseEvent& e) {
     if (view_ == nullptr) return;
-    pulp_embed_dispatch_mouse_up(view_,
-                                 static_cast<double>(e.position.x),
-                                 static_cast<double>(e.position.y));
+    pulp_embed_dispatch_mouse_up_ex(view_,
+                                    static_cast<double>(e.position.x),
+                                    static_cast<double>(e.position.y),
+                                    toPulpModifiers(e.mods));
 }
 
 }  // namespace pulp_juce
