@@ -14,6 +14,7 @@
 
 #include <functional>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace juce {
@@ -60,6 +61,35 @@ public:
     // Same, without a host-parameter bridge (preview / no automation).
     PulpEmbedComponent(pulp::embed::NativeViewFactory factory,
                        int logicalWidth, int logicalHeight);
+
+    // Caller-supplied host-parameter bridge, bypassing the AudioProcessor/APVTS
+    // bridge entirely. Use this when the design's control keys don't map to
+    // AudioProcessorParameterWithID paramIDs — e.g. a direct engine bridge that
+    // reuses the host's own parameter-skew helpers rather than going through
+    // APVTS. `onSetParam`/`onGetParam` are required (mirror set_param/get_param);
+    // `onBeginGesture`/`onEndGesture` are optional (undo-grouping hooks, no-ops
+    // if unset). `onGetParam` should return a value outside [0,1] (e.g. -1.0)
+    // for an unknown key, matching the APVTS bridge's "no host opinion"
+    // sentinel — the shim then keeps the design's imported default.
+    struct HostCallbacks {
+        std::function<void(const std::string& key, double normalized)> onSetParam;
+        std::function<double(const std::string& key)>                  onGetParam;
+        std::function<void(const std::string& key)>                    onBeginGesture;
+        std::function<void(const std::string& key)>                    onEndGesture;
+    };
+
+    // Hand-built native view + custom host callbacks (the path this Triaz-style
+    // direct-engine bridge uses: a NativeViewFactory, no juce::AudioProcessor).
+    PulpEmbedComponent(pulp::embed::NativeViewFactory factory,
+                       int logicalWidth, int logicalHeight,
+                       HostCallbacks callbacks);
+
+    // Same, for the file/bundle-sourced design path (importer JS bundle or
+    // DesignIR JSON) with custom host callbacks instead of an APVTS bridge.
+    PulpEmbedComponent(const juce::File& source,
+                       int logicalWidth, int logicalHeight,
+                       HostCallbacks callbacks);
+
     ~PulpEmbedComponent() override;
 
     // Count of design controls that resolved to a host parameter (0 when
@@ -165,6 +195,13 @@ public:
     // from the live view. A greenfield processor more typically wants them BEFORE
     // the editor exists — use the static readDesignParams() for that.
     std::vector<DesignParamDesc> designParams() const;
+
+    // Push a normalized [0,1] value INTO the design control identified by
+    // `key` (wraps pulp_embed_param_changed) — the host->UI direction, e.g.
+    // re-syncing the knob to the engine's actual value on editor load or after
+    // a layer/channel switch. Works with or without a host bridge (APVTS or
+    // callback-based); false if no view is mounted.
+    bool pushParamValue(const juce::String& key, double normalized);
 
     // Current normalized [0,1] value of the design control at ABI `index`
     // (== the designParams() / pulp_embed_param_* ordering). -1.0 if out of range
@@ -281,6 +318,9 @@ private:
 
     struct HostBridge;  // defined in the .cpp; holds the juce::AudioProcessor map
     std::unique_ptr<HostBridge> bridge_;
+
+    struct CallbackBridge;  // defined in the .cpp; wraps HostCallbacks
+    std::unique_ptr<CallbackBridge> callbackBridge_;
 
    #if JUCE_MAC
     juce::NSViewComponent nsView_;

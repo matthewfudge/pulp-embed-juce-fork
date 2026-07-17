@@ -178,6 +178,33 @@ struct PulpEmbedComponent::HostBridge : private juce::AudioProcessorListener {
     }
 };
 
+// Wraps a caller-supplied HostCallbacks (non-APVTS bridge). Trampolines the
+// flat-C host callbacks straight into the std::function members — no
+// juce::AudioProcessor/parameter map involved. Lives as long as the
+// component; the view is torn down before it (see ~PulpEmbedComponent).
+struct PulpEmbedComponent::CallbackBridge {
+    explicit CallbackBridge(HostCallbacks c) : cb(std::move(c)) {}
+    HostCallbacks cb;
+
+    static void setParam(void* ctx, const char* key, double normalized) {
+        auto* b = static_cast<CallbackBridge*>(ctx);
+        if (b->cb.onSetParam) b->cb.onSetParam(key ? key : "", juce::jlimit(0.0, 1.0, normalized));
+    }
+    static double getParam(void* ctx, const char* key) {
+        auto* b = static_cast<CallbackBridge*>(ctx);
+        // -1.0 sentinel (no host opinion) when unset, matching the APVTS bridge.
+        return b->cb.onGetParam ? b->cb.onGetParam(key ? key : "") : -1.0;
+    }
+    static void beginGesture(void* ctx, const char* key) {
+        auto* b = static_cast<CallbackBridge*>(ctx);
+        if (b->cb.onBeginGesture) b->cb.onBeginGesture(key ? key : "");
+    }
+    static void endGesture(void* ctx, const char* key) {
+        auto* b = static_cast<CallbackBridge*>(ctx);
+        if (b->cb.onEndGesture) b->cb.onEndGesture(key ? key : "");
+    }
+};
+
 PulpEmbedComponent::PulpEmbedComponent(const juce::File& source,
                                        int logicalWidth, int logicalHeight) {
     createView(source, logicalWidth, logicalHeight);
@@ -202,6 +229,20 @@ PulpEmbedComponent::PulpEmbedComponent(pulp::embed::NativeViewFactory factory,
     : bridge_(std::make_unique<HostBridge>(processor)) {
     bridge_->owner = this;  // host-action channel routes back to onHostAction
     createViewFromFactory(std::move(factory), logicalWidth, logicalHeight);
+}
+
+PulpEmbedComponent::PulpEmbedComponent(pulp::embed::NativeViewFactory factory,
+                                       int logicalWidth, int logicalHeight,
+                                       HostCallbacks callbacks)
+    : callbackBridge_(std::make_unique<CallbackBridge>(std::move(callbacks))) {
+    createViewFromFactory(std::move(factory), logicalWidth, logicalHeight);
+}
+
+PulpEmbedComponent::PulpEmbedComponent(const juce::File& source,
+                                       int logicalWidth, int logicalHeight,
+                                       HostCallbacks callbacks)
+    : callbackBridge_(std::make_unique<CallbackBridge>(std::move(callbacks))) {
+    createView(source, logicalWidth, logicalHeight);
 }
 
 PulpEmbedDesc PulpEmbedComponent::buildDesc(int logicalWidth, int logicalHeight) const {
@@ -244,6 +285,16 @@ PulpEmbedDesc PulpEmbedComponent::buildDesc(int logicalWidth, int logicalHeight)
         desc.host.param_display_text = &HostBridge::paramDisplayText;
         desc.host.host_action = &HostBridge::hostAction;
        #endif
+    } else if (callbackBridge_ != nullptr) {
+        // Caller-supplied bridge (no juce::AudioProcessor involved) — same
+        // desc.host wiring, different backing. No v8 has_param/display-text/
+        // host_action wiring here: those are APVTS-parameter-map concepts with
+        // no equivalent in the minimal callback contract.
+        desc.host_ctx = callbackBridge_.get();
+        desc.host.set_param = &CallbackBridge::setParam;
+        desc.host.get_param = &CallbackBridge::getParam;
+        desc.host.begin_gesture = &CallbackBridge::beginGesture;
+        desc.host.end_gesture = &CallbackBridge::endGesture;
     }
     return desc;
 }
@@ -559,6 +610,12 @@ double PulpEmbedComponent::controlValue(int index) const {
     if (view_ == nullptr || index < 0 || index >= pulp_embed_param_count(view_))
         return -1.0;
     return pulp_embed_param_value(view_, index);
+}
+
+bool PulpEmbedComponent::pushParamValue(const juce::String& key, double normalized) {
+    if (view_ == nullptr) return false;
+    return pulp_embed_param_changed(view_, key.toRawUTF8(),
+                                    juce::jlimit(0.0, 1.0, normalized)) == PULP_EMBED_OK;
 }
 
 int PulpEmbedComponent::paramElementCount() const {
